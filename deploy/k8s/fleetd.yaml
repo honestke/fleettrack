@@ -1,0 +1,144 @@
+# FleetTrack on Kubernetes. Apply with:  kubectl apply -k deploy/k8s
+# Create the secret first (never commit it):
+#   kubectl -n fleettrack create secret generic fleetd \
+#     --from-literal=DATABASE_URL='postgres://…?sslmode=require' \
+#     --from-literal=FLEET_ENCRYPTION_KEYS="k1:$(openssl rand -base64 32)" \
+#     --from-literal=FLEET_BOOTSTRAP_TOKEN="$(openssl rand -hex 24)"
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fleettrack
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fleetd
+  namespace: fleettrack
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fleetd
+  namespace: fleettrack
+  labels: { app: fleetd }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: fleetd }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels: { app: fleetd }
+    spec:
+      serviceAccountName: fleetd
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: fleetd }
+      containers:
+        - name: fleetd
+          image: ghcr.io/honestke/fleettrack:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: mqtt, containerPort: 1883 }
+          env:
+            - { name: FLEET_ENV, value: production }
+            - { name: FLEET_HTTP_ADDR, value: ":8080" }
+            - { name: FLEET_MQTT_ADDR, value: ":1883" }
+          envFrom:
+            - secretRef: { name: fleetd }
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fleetd
+  namespace: fleettrack
+spec:
+  selector: { app: fleetd }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+# MQTT is exposed through its own load balancer. Terminate TLS in front of it
+# (for example with a TCP proxy) so device passwords never cross the internet in clear text.
+apiVersion: v1
+kind: Service
+metadata:
+  name: fleetd-mqtt
+  namespace: fleettrack
+spec:
+  type: LoadBalancer
+  selector: { app: fleetd }
+  ports:
+    - { name: mqtt, port: 1883, targetPort: mqtt }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fleetd
+  namespace: fleettrack
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: fleetd }
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fleetd
+  namespace: fleettrack
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: fleetd }
+---
+# Default deny, then allow only what fleetd needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fleetd
+  namespace: fleettrack
+spec:
+  podSelector:
+    matchLabels: { app: fleetd }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - { port: 8080 }
+        - { port: 1883 }
+  egress:
+    - ports: # PostgreSQL
+        - { port: 5432 }
+    - ports: # DNS
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }

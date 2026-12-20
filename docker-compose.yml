@@ -1,0 +1,46 @@
+# Local stack: PostGIS + fleetd. Copy .env.example to .env first.
+#   docker compose up --build
+#   docker compose run --rm simulator
+services:
+  db:
+    image: postgis/postgis:17-3.5-alpine
+    environment:
+      POSTGRES_DB: fleettrack
+      POSTGRES_USER: fleettrack
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fleettrack -d fleettrack"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  fleetd:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      FLEET_ENV: production
+      DATABASE_URL: postgres://fleettrack:${POSTGRES_PASSWORD}@db:5432/fleettrack?sslmode=disable
+      FLEET_ENCRYPTION_KEYS: ${FLEET_ENCRYPTION_KEYS:?set FLEET_ENCRYPTION_KEYS in .env}
+      FLEET_BOOTSTRAP_TOKEN: ${FLEET_BOOTSTRAP_TOKEN:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:1883:1883"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  simulator:
+    build: .
+    profiles: [demo]
+    entrypoint: ["/usr/local/bin/simulator", "-url", "http://fleetd:8080"]
+    environment:
+      FLEET_BOOTSTRAP_TOKEN: ${FLEET_BOOTSTRAP_TOKEN:-}
+    depends_on: [fleetd]
+
+volumes:
+  pgdata:

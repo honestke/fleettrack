@@ -1,0 +1,25 @@
+# HTTPS for the API, dashboard and WebSocket feed. Assumes ingress-nginx and
+# cert-manager with a ClusterIssuer named letsencrypt.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fleetd
+  namespace: fleettrack
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: 128k
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/limit-rps: "50"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [fleet.example.com]
+      secretName: fleetd-tls
+  rules:
+    - host: fleet.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: fleetd, port: { name: http } }
