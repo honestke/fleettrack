@@ -37,11 +37,25 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, err
+	// The database may still be starting (a fresh container, a failover):
+	// retry for up to a minute before giving up.
+	deadline := time.Now().Add(time.Minute)
+	for wait := 500 * time.Millisecond; ; wait = min(wait*2, 5*time.Second) {
+		err = pool.Ping(ctx)
+		if err == nil {
+			return &Store{db: pool}, nil
+		}
+		if time.Now().Add(wait).After(deadline) {
+			pool.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			pool.Close()
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
 	}
-	return &Store{db: pool}, nil
 }
 
 func (s *Store) Close() { s.db.Close() }

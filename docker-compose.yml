@@ -11,7 +11,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U fleettrack -d fleettrack"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U fleettrack -d fleettrack"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -29,6 +29,7 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:1883:1883"
+    restart: unless-stopped
     read_only: true
     security_opt:
       - no-new-privileges:true
