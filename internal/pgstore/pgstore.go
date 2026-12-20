@@ -222,11 +222,11 @@ func (s *Store) RememberNonce(ctx context.Context, deviceID, nonce string, expir
 
 func (s *Store) SavePositions(ctx context.Context, ps []fleet.Position) error {
 	_, err := s.db.CopyFrom(ctx, pgx.Identifier{"positions"},
-		[]string{"org_id", "vehicle_id", "device_id", "at", "lat", "lon", "geom", "speed_kmh", "heading", "ignition", "received_at"},
+		// geom is a generated column, computed by PostgreSQL from lat and lon.
+		[]string{"org_id", "vehicle_id", "device_id", "at", "lat", "lon", "speed_kmh", "heading", "ignition", "received_at"},
 		pgx.CopyFromSlice(len(ps), func(i int) ([]any, error) {
 			p := ps[i]
-			ewkt := fmt.Sprintf("SRID=4326;POINT(%f %f)", p.Lon, p.Lat)
-			return []any{p.OrgID, p.VehicleID, p.DeviceID, p.At, p.Lat, p.Lon, ewkt, p.SpeedKmh, p.Heading, p.Ignition, p.ReceivedAt}, nil
+			return []any{p.OrgID, p.VehicleID, p.DeviceID, p.At, p.Lat, p.Lon, float32(p.SpeedKmh), float32(p.Heading), p.Ignition, p.ReceivedAt}, nil
 		}))
 	return mapErr(err)
 }
@@ -276,18 +276,18 @@ func (s *Store) SaveState(ctx context.Context, st fleet.VehicleState) error {
 	last, _ := json.Marshal(st.Last)
 	inside, _ := json.Marshal(orEmpty(st.InsideFences))
 	alerts, _ := json.Marshal(orEmpty(st.LastAlertAt))
-	var geom, received any
+	var lat, lon, received any
 	if st.Last != nil {
-		geom = fmt.Sprintf("SRID=4326;POINT(%f %f)", st.Last.Lon, st.Last.Lat)
-		received = st.Last.ReceivedAt
+		lat, lon, received = st.Last.Lat, st.Last.Lon, st.Last.ReceivedAt
 	}
 	_, err := s.db.Exec(ctx, `INSERT INTO vehicle_states
 		(vehicle_id, org_id, last, last_geom, last_received_at, inside_fences, overspeed_streak, last_alert_at, offline)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		ON CONFLICT (vehicle_id) DO UPDATE SET last = $3, last_geom = $4, last_received_at = $5,
-		  inside_fences = $6, overspeed_streak = $7, last_alert_at = $8, offline = $9
-		WHERE vehicle_states.org_id = $2`,
-		st.VehicleID, st.OrgID, last, geom, received, inside, st.OverspeedStreak, alerts, st.Offline)
+		VALUES ($1, $2, $3, ST_SetSRID(ST_MakePoint($5::float8, $4::float8), 4326)::geography, $6, $7, $8, $9, $10)
+		ON CONFLICT (vehicle_id) DO UPDATE SET last = EXCLUDED.last, last_geom = EXCLUDED.last_geom,
+		  last_received_at = EXCLUDED.last_received_at, inside_fences = EXCLUDED.inside_fences,
+		  overspeed_streak = EXCLUDED.overspeed_streak, last_alert_at = EXCLUDED.last_alert_at, offline = EXCLUDED.offline
+		WHERE vehicle_states.org_id = EXCLUDED.org_id`,
+		st.VehicleID, st.OrgID, last, lat, lon, received, inside, st.OverspeedStreak, alerts, st.Offline)
 	return mapErr(err)
 }
 

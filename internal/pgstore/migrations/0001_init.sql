@@ -52,7 +52,7 @@ CREATE TABLE positions (
   at           timestamptz NOT NULL,
   lat          double precision NOT NULL,
   lon          double precision NOT NULL,
-  geom         geography(Point, 4326) NOT NULL,
+  geom         geography(Point, 4326) GENERATED ALWAYS AS (ST_SetSRID(ST_MakePoint(lon, lat), 4326)::geography) STORED,
   speed_kmh    real NOT NULL,
   heading      real NOT NULL,
   ignition     boolean NOT NULL,
