@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FleetTrack</title>
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <section id="signin" class="signin">
+    <form id="signin-form">
+      <h1>FleetTrack</h1>
+      <p>Live tracking for your vehicles. Sign in with an API token from your administrator.</p>
+      <label for="token">API token</label>
+      <input id="token" name="token" type="password" autocomplete="off" placeholder="ftk_…" required>
+      <button type="submit">Open dashboard</button>
+      <p id="signin-error" class="error" role="alert"></p>
+      <p class="hint">The token is kept only for this browser tab and is never put in a URL.</p>
+    </form>
+  </section>
+
+  <main id="app" class="app" hidden>
+    <aside class="side">
+      <header>
+        <h1>FleetTrack</h1>
+        <span id="live" class="pill off">connecting…</span>
+      </header>
+      <div class="stats">
+        <div><strong id="stat-total">0</strong><span>vehicles</span></div>
+        <div><strong id="stat-moving">0</strong><span>moving</span></div>
+        <div><strong id="stat-offline">0</strong><span>offline</span></div>
+      </div>
+      <h2>Vehicles</h2>
+      <ul id="vehicles" class="list"></ul>
+      <h2>Open alerts</h2>
+      <ul id="alerts" class="list alerts"></ul>
+      <button id="signout" type="button" class="link">Sign out</button>
+    </aside>
+    <div id="map" class="map"></div>
+  </main>
+
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
