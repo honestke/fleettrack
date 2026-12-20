@@ -1,0 +1,8 @@
+.env
+.gotmp/
+/bin/
+*.exe
+coverage.out
+.DS_Store
+.idea/
+.vscode/
