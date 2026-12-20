@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgis:
+        image: postgis/postgis:17-3.5-alpine
+        env:
+          POSTGRES_DB: fleettrack
+          POSTGRES_USER: fleettrack
+          POSTGRES_PASSWORD: ci-only-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fleettrack -d fleettrack"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://fleettrack:ci-only-password@localhost:5432/fleettrack?sslmode=disable
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Formatting
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: Vet
+        run: go vet ./...
+      - name: Tests (race detector, PostGIS included)
+        run: go test -race -coverprofile=coverage.out ./...
+      - name: Coverage
+        run: go tool cover -func=coverage.out | tail -1
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+      - name: Known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validate Kubernetes manifests
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
+          ./kubeconform -strict -summary deploy/k8s/fleetd.yaml deploy/k8s/ingress.yaml
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    env:
+      POSTGRES_PASSWORD: ci-only-password
+      FLEET_BOOTSTRAP_TOKEN: ci-only-bootstrap-token-0123456789abcdef
+    steps:
+      - uses: actions/checkout@v6
+      - name: Make throwaway keys
+        run: echo "FLEET_ENCRYPTION_KEYS=k1:$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+      - name: Build and start the stack
+        run: docker compose up --build -d --wait fleetd || (docker compose logs && exit 1)
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 30); do curl -fs localhost:8080/readyz && break; sleep 1; done
+          curl -fs localhost:8080/readyz
+          org=$(curl -fs -X POST localhost:8080/v1/orgs -H "Authorization: Bearer $FLEET_BOOTSTRAP_TOKEN" -d '{"name":"CI Sacco"}')
+          token=$(echo "$org" | jq -r .token)
+          curl -fs -X POST localhost:8080/v1/vehicles -H "Authorization: Bearer $token" -d '{"plate":"KCI 001A","kind":"van","speedLimitKmh":80}'
+          curl -fs localhost:8080/ | grep -q FleetTrack
+      - name: Logs
+        if: failure()
+        run: docker compose logs
+      - name: Stop
+        if: always()
+        run: docker compose down -v
